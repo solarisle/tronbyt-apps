@@ -1,0 +1,16 @@
+---
+id: rapotice-odpad
+name: Rapotice Odpad
+summary: Rapotice bin day reminder
+desc: Reminds you to put the bin out for the municipal waste (Komunální odpad) collection in Rapotice. Shows the next collection day some days ahead and switches to an urgent countdown with an approaching truck in the last hours. Data from rapotice.cz.
+author: Tronbyt
+fileName: rapotice_odpad.star
+packageName: rapotice_odpad
+recommendedInterval: 5
+supports2x: true
+category: utilities
+tags:
+  - waste
+  - reminder
+  - czech
+  - rapotice
