@@ -23,7 +23,11 @@ TELEMETRY_URL = "https://ctpa-oneapi.tceu-ctp-prd.toyotaconnectedeurope.io/v3/te
 
 # Fixed Toyota EU app constants (public, in the official mobile app)
 API_KEY = "tTZipv6liF74PwMfk9Ed68AQ0bISswwf3iHQdqcF"
-CLIENT_VERSION = "2.14.0"
+
+# Since 2026-12-16 the gateway rejects 2.14.0 and requires x-osname
+# (same values as pytoyoda 7.0.4).
+CLIENT_VERSION = "2.26.1"
+CLIENT_OS_NAME = "Android"
 
 # Basic auth = base64("oneapp:oneapp") — baked into the Toyota app
 BASIC_AUTH = "Basic b25lYXBwOm9uZWFwcA=="
@@ -138,9 +142,6 @@ def _do_refresh(current_refresh_token, prefix):
     cache.set("toyota_at_" + prefix, new_access, ttl_seconds = at_ttl)
     cache.set("toyota_rt_" + prefix, new_refresh, ttl_seconds = REFRESH_TOKEN_TTL)
 
-    print("DEBUG new refresh_token (rotated):")
-    print(new_refresh)
-
     return new_access
 
 def get_access_token(config_refresh_token):
@@ -154,8 +155,6 @@ def get_access_token(config_refresh_token):
     prefix = _cache_prefix(config_refresh_token)
     current_rt = cache.get("toyota_rt_" + prefix)
     access_token = cache.get("toyota_at_" + prefix)
-    print("RT_Token")
-    print(current_rt)
     if access_token:
         return access_token
     print("No Access_token")
@@ -191,6 +190,8 @@ def _build_headers(access_token, guid, vin):
         "vin": vin,
         "x-brand": "T",
         "x-region": "EU",
+        "x-user-region": "EU",
+        "x-osname": CLIENT_OS_NAME,
         "x-channel": "ONEAPP",
         "x-appversion": CLIENT_VERSION,
         "x-client-ref": client_ref,
@@ -409,7 +410,6 @@ def main(config):
     refresh_token = config.str("refresh_token", "")
     vin = config.str("vin", "")
     label = config.str("label", "")
-    display_refresh_token = config.bool("display_refresh_token")
 
     if not refresh_token or not vin:
         return _error_screen("Toyota", "Set token & VIN")
@@ -417,19 +417,10 @@ def main(config):
     # Header label: user-supplied name or first 8 chars of VIN
     display_label = label if label else vin[:8]
 
-    # ── Debug: print cached refresh token ────────────────────────────────────
-    if display_refresh_token:
-        prefix = _cache_prefix(refresh_token)
-        cached_rt = cache.get("toyota_rt_" + prefix)
-        print("DEBUG cached refresh_token: " + (cached_rt if cached_rt else "(none)"))
-
     # ── Auth ─────────────────────────────────────────────────────────────────
     access_token = get_access_token(refresh_token)
     if not access_token:
         return _error_screen("Toyota", "Auth failed. Re-login required.")
-
-    print("Access_Token:")
-    print(access_token)
 
     # guid = "sub" claim from the access_token JWT payload
     at_payload = decode_jwt_payload(access_token)
@@ -613,13 +604,6 @@ def get_schema():
                 desc = "Name shown in the header (e.g. 'Yaris Cross'). Defaults to first 8 chars of VIN.",
                 icon = "tag",
                 default = "",
-            ),
-            schema.Toggle(
-                id = "display_refresh_token",
-                name = "Debug: Print Refresh Token",
-                desc = "When enabled, prints the cached refresh token to the log for debugging token rotation.",
-                icon = "bug",
-                default = False,
             ),
         ],
     )

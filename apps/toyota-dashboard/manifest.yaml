@@ -8,7 +8,7 @@ fileName: toyota_dashboard.star
 packageName: toyota_dashboard
 recommendedInterval: 300
 supports2x: false
-category: transportation
+category: travel
 tags:
   - car
   - toyota
