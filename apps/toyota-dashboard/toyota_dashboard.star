@@ -11,7 +11,6 @@ load("encoding/json.star", "json")
 load("hash.star", "hash")
 load("hmac.star", "hmac")
 load("http.star", "http")
-load("math.star", "math")
 load("render.star", "render")
 load("schema.star", "schema")
 load("time.star", "time")
@@ -43,26 +42,174 @@ REFRESH_TOKEN_TTL = 7776000
 VEHICLE_STATUS_TTL = 300
 
 # ── Display colours ───────────────────────────────────────────────────────────
-BG_COLOR = "#0A1020"  # Dark navy (slightly brighter)
+BG_COLOR = "#060B18"  # Night sky
 ACCENT_COLOR = "#00E5FF"  # Bright cyan
-DIM_SEP_COLOR = "#1A3A55"  # Visible separator / empty segment
 TEXT_COLOR = "#FFFFFF"  # Pure white for values
 LABEL_COLOR = "#7AAFD4"  # Light steel blue for labels
-FUEL_HIGH_COLOR = "#00FF88"  # Green  (>= 5/8 segments)
-FUEL_MID_COLOR = "#FFD700"  # Gold   (3–4/8 segments)
-FUEL_LOW_COLOR = "#FF4020"  # Red-orange (< 3/8 segments)
-LOCK_OK_COLOR = "#00FF88"
-LOCK_WARN_COLOR = "#FF3030"
+DIM_COLOR = "#1A3A55"  # Empty part of the fuel bar
+FUEL_HIGH_COLOR = "#00FF88"  # Green  (>= 5/8)
+FUEL_MID_COLOR = "#FFD700"  # Gold   (>= 3/8)
+FUEL_LOW_COLOR = "#FF4020"  # Red-orange (< 3/8)
+WARN_COLOR = "#FF3030"  # Open door / alert banner
+UNLOCK_COLOR = "#FFAB00"  # Unlocked door / hazard lights
+ROAD_COLOR = "#15151C"
+ROAD_EDGE_COLOR = "#5A5A6A"
+ROAD_DASH_COLOR = "#C8C8C8"
 
-# ── Door sections we check for lock status ────────────────────────────────────
-DOOR_KEYS = ["driver", "passenger", "rearLeft", "rearRight", "rearBack"]
-DOOR_SHORT = {
-    "driver": "DrvDoor",
-    "passenger": "PasDoor",
-    "rearLeft": "RearL",
-    "rearRight": "RearR",
-    "rearBack": "Hatch",
+# ── Doors ─────────────────────────────────────────────────────────────────────
+# hood has no lockStatus, only openStatus.
+DOOR_KEYS = ["driver", "passenger", "rearLeft", "rearRight", "rearBack", "hood"]
+DOOR_NAMES = {
+    "driver": "řidič",
+    "passenger": "spolujezdec",
+    "rearLeft": "zadní L",
+    "rearRight": "zadní P",
+    "rearBack": "kufr",
+    "hood": "kapota",
 }
+
+# The side view shows one side of the car, so left/right doors share a zone.
+# Zone = (x, y, width, height) relative to the car sprite.
+DOOR_ZONE = {
+    "driver": "front",
+    "passenger": "front",
+    "rearLeft": "rear",
+    "rearRight": "rear",
+    "rearBack": "hatch",
+    "hood": "hood",
+}
+ZONE_RECT = {
+    "front": (10, 3, 5, 3),
+    "rear": (5, 3, 5, 3),
+    "hatch": (1, 3, 3, 3),
+    "hood": (15, 3, 4, 2),
+}
+
+# ── Scene geometry (64x32) ────────────────────────────────────────────────────
+SCENE_FRAMES = 64  # 64 x 80 ms = 5.1 s; every layer loops within it
+FRAME_DELAY = 80
+GROUND_Y = 26  # first road row; sprites stand on the row above
+CAR_X = 2
+RANGE_FAR_KM = 600  # range at which the pump sits at the far right
+PUMP_NEAR_X = 26
+PUMP_FAR_X = 54
+ALERT_DELAY = 50  # faster root delay so the detail Marquee fits the dwell time
+BLINK_FRAMES = 16  # alert blink cycle (8 on + 8 off)
+LABEL_MAX_CHARS = 15  # tom-thumb characters that fit next to the scene
+
+# ── Pixel art ('.' = transparent) ─────────────────────────────────────────────
+CAR_BODY = [
+    "......bbbbbbbb......",
+    ".....bggggbgggb.....",
+    "....bgggggbggggb....",
+    ".bbbbbbbbbbbbbbbbbb.",
+    "tbbbbbbbbdbbbbbbbbbh",
+    "tbbbbbbbbbbbbbbbbbbb",
+    "bbbkkkkbbbbbbkkkkbbb",
+]
+CAR_WHEELS = [
+    ["..kkwkkk....kkwkkk..", "...kkkk......kkkk..."],
+    ["..kkkwkk....kkkwkk..", "...kkkk......kkkk..."],
+]
+CAR_PALETTE = {
+    "b": "#E8F1FF",
+    "g": "#2E7FA8",
+    "d": "#9FB2C8",
+    "k": "#4A4A55",
+    "w": "#D0D0D0",
+    "t": "#5A1414",  # tail lamp, off
+    "h": "#8A93A0",  # headlamp, off
+}
+TAIL_ON_COLOR = "#FF2020"
+TAIL_GLOW_COLOR = "#6A1010"
+HEAD_ON_COLOR = "#FFF3B0"
+
+# Headlight beam, relative to the headlamp pixel: (dx, dy, width, colour).
+# Brightest next to the lamp, fading and widening towards the road.
+BEAM = [
+    (1, 0, 3, "#B5A859"),
+    (4, 0, 3, "#857B40"),
+    (7, 0, 3, "#5C5530"),
+    (10, 0, 3, "#3A371F"),
+    (2, -1, 3, "#5C5530"),
+    (5, -1, 3, "#33301C"),
+    (2, 1, 4, "#857B40"),
+    (6, 1, 4, "#5C5530"),
+    (10, 1, 4, "#33301C"),
+    (4, 2, 5, "#5C5530"),
+    (9, 2, 6, "#33301C"),
+]
+
+PUMP = [
+    "pppppp..",
+    "pwwwwp..",
+    "pwwwwp.k",
+    "pppppp.k",
+    "ppppppkk",
+    "pppppp..",
+    "pppppp..",
+    "pppppp..",
+    "kkkkkkkk",
+]
+
+TREE = [
+    "..g..",
+    ".ggg.",
+    "ggggg",
+    "ggggg",
+    ".ggg.",
+    "..t..",
+    "..t..",
+    "..t..",
+]
+LAMP = [
+    "pppy",
+    "p...",
+    "p...",
+    "p...",
+    "p...",
+    "p...",
+    "p...",
+    "p...",
+    "p...",
+]
+BUSH = [
+    ".ggg.",
+    "ggggg",
+    "ggggg",
+]
+SCENERY_PALETTE = {
+    "g": "#1B5E34",
+    "t": "#5A3A1A",
+    "p": "#55606E",
+    "y": "#FFD75A",
+}
+
+HILLS = [
+    "..........hhhh..................",
+    ".......hhhhhhhhh.......hhh......",
+    "....hhhhhhhhhhhhhh..hhhhhhhhh...",
+    "..hhhhhhhhhhhhhhhhhhhhhhhhhhhhh.",
+    "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+]
+HILLS_PALETTE = {"h": "#0F2038"}
+
+LOCK_CLOSED = [
+    ".ccc.",
+    "c...c",
+    "ccccc",
+    "ccccc",
+    "ccccc",
+]
+LOCK_OPEN = [
+    ".ccc.",
+    "c....",
+    "ccccc",
+    "ccccc",
+    "ccccc",
+]
+
+STARS = [(37, 11), (45, 14), (52, 10), (59, 13), (30, 15), (24, 11)]
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  JWT helpers
@@ -259,100 +406,359 @@ def parse_telemetry(payload):
     odo_km = payload.get("odometer", {}).get("value", None)
     return (fuel_pct, range_km, odo_km)
 
-def parse_lock_status(payload):
-    """Inspect doors and return (all_locked bool, list of open labels).
-
-    Only door sections are considered for the lock check (hood has no
-    lockStatus, windows aren't part of this payload's doors dict).
-    """
+def parse_doors(payload):
+    """Return (unlocked keys, open keys) for the doors, hatch and hood."""
     doors = payload.get("doors", {})
-    all_locked = True
-    open_parts = []
+    unlocked = []
+    opened = []
 
     for key in DOOR_KEYS:
-        status = doors.get(key, {}).get("lockStatus", {}).get("status", "")
-        if status == "unlocked":
-            all_locked = False
-            open_parts.append(DOOR_SHORT.get(key, key))
+        door = doors.get(key, {})
+        if door.get("lockStatus", {}).get("status", "") == "unlocked":
+            unlocked.append(key)
+        if door.get("openStatus", {}).get("status", "") == "open":
+            opened.append(key)
 
-    return (all_locked, open_parts)
+    return (unlocked, opened)
+
+def parse_lights(payload):
+    """Return {"head", "tail", "hazard"} booleans from the lights section.
+
+    Lit head or tail lamps are the only hint that the car is switched on.
+    """
+    section = payload.get("lights", {})
+    return {
+        name: section.get(name, {}).get("status", "") == "on"
+        for name in ["head", "tail", "hazard"]
+    }
 
 # ══════════════════════════════════════════════════════════════════════════════
 #  Render helpers
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _hex2(n):
-    """Format integer 0-255 as two uppercase hex chars."""
-    s = "%X" % n
-    return s if len(s) >= 2 else "0" + s
+def _cell(ch, count, palette):
+    color = palette.get(ch, None)
+    if color:
+        return render.Box(width = count, height = 1, color = color)
+    return render.Box(width = count, height = 1)
 
-def _make_accent_breath(c1, c2, n = 20):
-    """Slow cosine-eased breathing between c1 and c2 as (R, G, B) tuples.
+def _sprite(rows, palette):
+    """Pixel-art strings -> Column of run-length Rows."""
+    lines = []
+    for row in rows:
+        cells = []
+        run = ""
+        count = 0
+        for ch in row.elems():
+            if ch == run:
+                count += 1
+                continue
+            if count:
+                cells.append(_cell(run, count, palette))
+            run = ch
+            count = 1
+        if count:
+            cells.append(_cell(run, count, palette))
+        lines.append(render.Row(children = cells))
+    return render.Column(children = lines)
 
-    n=20 frames × 80ms delay = 1600ms cycle — noticeably slower than a fast pulse.
-    Returns a render.Animation of n frames, each a 6px Circle.
-    Must be placed as a sibling of any Marquee (never inside one).
-    """
-    circles = []
-    for i in range(n):
-        t = (1 - math.cos(2 * math.pi * i / n)) / 2
-        r = int(c1[0] + (c2[0] - c1[0]) * t)
-        g = int(c1[1] + (c2[1] - c1[1]) * t)
-        b = int(c1[2] + (c2[2] - c1[2]) * t)
-        circles.append(render.Circle(diameter = 6, color = "#" + _hex2(r) + _hex2(g) + _hex2(b)))
-    return render.Animation(children = circles)
+def _at(widget, x, y):
+    """Place a widget at (x, y) inside a Stack; x may be negative."""
+    return render.Padding(pad = (x, y, 0, 0), child = widget)
 
-def _make_accent_flash(color_on, n_on = 4, n_off = 5):
-    """Hard on/off flash animation.
+def _fuel_color(pct):
+    """Same thresholds as the old 8-segment bar."""
+    filled = int(pct * 8 / 100)
+    if filled >= 5:
+        return FUEL_HIGH_COLOR
+    if filled >= 3:
+        return FUEL_MID_COLOR
+    return FUEL_LOW_COLOR
 
-    n_on frames bright then n_off frames dark → clear warning strobe.
-    At 80ms delay: 4+5=9 frames = 720ms cycle, on for 320ms, off for 400ms.
-    Returns a render.Animation of (n_on + n_off) frames, each a 6px Circle.
-    Must be placed as a sibling of any Marquee (never inside one).
-    """
-    frames = []
-    for _ in range(n_on):
-        frames.append(render.Circle(diameter = 6, color = color_on))
-    for _ in range(n_off):
-        frames.append(render.Circle(diameter = 6, color = BG_COLOR))
-    return render.Animation(children = frames)
+def _fuel_bar(pct, color):
+    """Full-width 1px fuel bar."""
+    filled = int(64 * pct / 100)
+    filled = max(0, min(64, filled))
+    return render.Stack(
+        children = [
+            render.Box(width = 64, height = 1, color = DIM_COLOR),
+            render.Box(width = filled, height = 1, color = color) if filled else render.Box(width = 1, height = 1),
+        ],
+    )
 
-def _fuel_segments(pct):
-    """Render 8 segmented fuel blocks (47px wide).
-
-    Segment colour depends on fill level:
-      >= 5/8  → green (high)
-      >= 3/8  → gold  (mid)
-      <  3/8  → red   (low)
-    Empty segments use the dark separator colour.
-    """
-    num_filled = int(pct * 8 / 100)
-    if num_filled >= 5:
-        fill_color = FUEL_HIGH_COLOR
-    elif num_filled >= 3:
-        fill_color = FUEL_MID_COLOR
-    else:
-        fill_color = FUEL_LOW_COLOR
-    children = []
-    for i in range(8):
-        seg_color = fill_color if i < num_filled else DIM_SEP_COLOR
-        children.append(render.Box(width = 4, height = 8, color = seg_color))
-        if i < 7:
-            children.append(render.Box(width = 1, height = 8, color = BG_COLOR))
-    return render.Row(children = children)
-    # Width: 8×4 + 7×1 = 39px
-
-def _hud_row(label, value_text, value_color = TEXT_COLOR):
-    """Single HUD data row: steel-blue 3-char label + value, 8px tall."""
-    return render.Box(
-        height = 8,
-        child = render.Row(
-            cross_align = "center",
+def _car(wheel_frame, lights, highlights = []):
+    """Car sprite; highlights = [(zone, color)] painted over the body."""
+    palette = dict(CAR_PALETTE)
+    if lights["head"]:
+        palette["h"] = HEAD_ON_COLOR
+    if lights["tail"]:
+        palette["t"] = TAIL_ON_COLOR
+    layers = [
+        render.Column(
             children = [
-                render.Box(width = 2, height = 8),
-                render.Text(content = label, font = "tom-thumb", color = LABEL_COLOR),
-                render.Box(width = 3, height = 8),
-                render.Text(content = value_text, font = "tb-8", color = value_color),
+                _sprite(CAR_BODY, palette),
+                _sprite(CAR_WHEELS[wheel_frame], palette),
+            ],
+        ),
+    ]
+    for zone, color in highlights:
+        x, y, w, h = ZONE_RECT[zone]
+        layers.append(_at(render.Box(width = w, height = h, color = color), x, y))
+    return render.Stack(children = layers)
+
+def _light_effects(lights, car_x, car_y):
+    """Headlight beam and tail-lamp glow, drawn behind the car and the pump."""
+    layers = []
+    if lights["head"]:
+        for dx, dy, w, color in BEAM:
+            layers.append(_at(render.Box(width = w, height = 1, color = color), car_x + 19 + dx, car_y + 4 + dy))
+    if lights["tail"] and car_x > 0:
+        glow = min(2, car_x)
+        layers.append(_at(render.Box(width = glow, height = 2, color = TAIL_GLOW_COLOR), car_x - glow, car_y + 4))
+    return layers
+
+def _hazards(color):
+    """Front and rear indicator pixels, relative to the car sprite."""
+    return render.Stack(
+        children = [
+            _at(render.Box(width = 1, height = 2, color = color), 0, 4),
+            _at(render.Box(width = 1, height = 1, color = color), 19, 4),
+        ],
+    )
+
+def _road(dash_offset):
+    return [
+        _at(render.Box(width = 64, height = 1, color = ROAD_EDGE_COLOR), 0, GROUND_Y),
+        _at(render.Box(width = 64, height = 5, color = ROAD_COLOR), 0, GROUND_Y + 1),
+        _at(_dashes(), -dash_offset, GROUND_Y + 3),
+    ]
+
+def _dashes():
+    cells = []
+    for _ in range(10):
+        cells.append(render.Box(width = 4, height = 1, color = ROAD_DASH_COLOR))
+        cells.append(render.Box(width = 4, height = 1))
+    return render.Row(children = cells)
+
+def _stars():
+    return [_at(render.Box(width = 1, height = 1, color = "#3A4A66"), x, y) for x, y in STARS]
+
+def _near_strip():
+    """Roadside scenery, 64px period, drawn twice so it can wrap."""
+    tree = _sprite(TREE, SCENERY_PALETTE)
+    lamp = _sprite(LAMP, SCENERY_PALETTE)
+    bush = _sprite(BUSH, SCENERY_PALETTE)
+    cells = []
+    for _ in range(2):
+        cells.extend([
+            render.Box(width = 6, height = 1),
+            tree,
+            render.Box(width = 20, height = 1),
+            lamp,
+            render.Box(width = 14, height = 1),
+            bush,
+            render.Box(width = 10, height = 1),
+        ])
+    return render.Row(cross_align = "end", children = cells)
+
+def _hills_strip():
+    hills = _sprite(HILLS, HILLS_PALETTE)
+    return render.Row(children = [hills, hills, hills])
+
+def _pump_x(range_km):
+    if range_km == None:
+        return PUMP_FAR_X
+    km = max(0, min(RANGE_FAR_KM, int(range_km)))
+    return PUMP_NEAR_X + km * (PUMP_FAR_X - PUMP_NEAR_X) // RANGE_FAR_KM
+
+def _pump(color):
+    return _sprite(PUMP, {"p": color, "w": "#101820", "k": "#55606E"})
+
+def _fmt_km(value):
+    return "%d km" % int(value) if value != None else "-- km"
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Road scene (everything is fine)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def render_scene(data, label):
+    """Car cruising towards a fuel pump; the pump gets closer as range drops."""
+    fuel_pct = data["fuel_pct"]
+    range_km = data["range_km"]
+    locked = len(data["unlocked"]) == 0
+    fuel_safe = fuel_pct if fuel_pct != None else 0
+    fuel_color = _fuel_color(fuel_safe) if fuel_pct != None else LABEL_COLOR
+
+    car_y = GROUND_Y - 9
+    hills = _hills_strip()
+    near = _near_strip()
+    pump = _pump(fuel_color)
+    pump_x = _pump_x(range_km)
+    lights = data["lights"]
+    cars = [_car(0, lights), _car(1, lights)]
+    light_effects = _light_effects(lights, CAR_X, car_y)
+    hazards = _hazards(UNLOCK_COLOR)
+
+    # Sky line: odometer, alternating with the label when one is set.
+    odo_text = render.Text(content = _fmt_km(data["odo_km"]), font = "tom-thumb", color = LABEL_COLOR)
+    label_text = odo_text
+    if label:
+        chars = list(label.codepoints())[:LABEL_MAX_CHARS]
+        label_text = render.Text(content = "".join(chars), font = "tom-thumb", color = ACCENT_COLOR)
+
+    frames = []
+    for f in range(SCENE_FRAMES):
+        layers = [render.Box(color = BG_COLOR)]
+        layers.extend(_stars())
+        layers.append(_at(hills, -((f // 2) % 32), GROUND_Y - 5))
+        layers.append(_at(near, -f, GROUND_Y - 9))
+        layers.extend(light_effects)
+        layers.append(_at(pump, pump_x, GROUND_Y - 9))
+        layers.append(_at(cars[(f // 2) % 2], CAR_X, car_y))
+        if (not locked or lights["hazard"]) and (f // 4) % 2 == 0:
+            layers.append(_at(hazards, CAR_X, car_y))
+        layers.extend(_road(f % 8))
+        layers.append(_at(odo_text if f < SCENE_FRAMES // 2 else label_text, 1, 10))
+        frames.append(render.Stack(children = layers))
+
+    lock_icon = _sprite(
+        LOCK_CLOSED if locked else LOCK_OPEN,
+        {"c": ACCENT_COLOR if locked else UNLOCK_COLOR},
+    )
+    range_text = "%dkm" % int(range_km) if range_km != None else "--km"
+    fuel_text = "%d%%" % int(fuel_pct) if fuel_pct != None else "?%"
+
+    return render.Root(
+        delay = FRAME_DELAY,
+        child = render.Stack(
+            children = [
+                render.Animation(children = frames),
+                render.Row(
+                    expanded = True,
+                    main_align = "space_between",
+                    children = [
+                        render.Text(content = range_text, font = "tb-8", color = TEXT_COLOR),
+                        render.Text(content = fuel_text, font = "tb-8", color = fuel_color),
+                    ],
+                ),
+                _at(lock_icon, 30, 1),
+                _at(_fuel_bar(fuel_safe, fuel_color), 0, 8),
+            ],
+        ),
+    )
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  Alert screen (unlocked / open / low fuel) — replaces the road scene
+# ══════════════════════════════════════════════════════════════════════════════
+
+def find_alerts(data, low_fuel):
+    """Return the active alerts, most important first."""
+    alerts = []
+    if data["opened"]:
+        alerts.append("open")
+    if data["unlocked"]:
+        alerts.append("unlocked")
+    if low_fuel > 0 and data["fuel_pct"] != None and data["fuel_pct"] <= low_fuel:
+        alerts.append("fuel")
+    return alerts
+
+def _door_list(keys):
+    return ", ".join([DOOR_NAMES.get(k, k) for k in keys])
+
+def _unlocked_text(keys):
+    """Unlocking the car unlocks every door, so keep that common case short."""
+    lockable = [k for k in DOOR_KEYS if k != "hood"]
+    if len([k for k in lockable if k in keys]) == len(lockable):
+        return "Odemčeno celé auto"
+    return "Odemčeno: " + _door_list(keys)
+
+def render_alert(data, alerts):
+    """Car stopped with hazard lights, red banner and a scrolling detail line."""
+    titles = {"open": "OTEVŘENO", "unlocked": "ODEMČENO", "fuel": "MÁLO PALIVA"}
+    title = titles[alerts[0]]
+
+    details = []
+    if "open" in alerts:
+        details.append("Otevřeno: " + _door_list(data["opened"]))
+    if "unlocked" in alerts:
+        details.append(_unlocked_text(data["unlocked"]))
+    if "fuel" in alerts:
+        details.append("Palivo %d %%, dojezd %s" % (int(data["fuel_pct"]), _fmt_km(data["range_km"])))
+
+    # Door zones to paint: open (red) wins over unlocked (amber).
+    zone_colors = {}
+    for key in data["unlocked"]:
+        zone = DOOR_ZONE.get(key, "")
+        if zone in ZONE_RECT:
+            zone_colors[zone] = UNLOCK_COLOR
+    for key in data["opened"]:
+        zone = DOOR_ZONE.get(key, "")
+        if zone in ZONE_RECT:
+            zone_colors[zone] = WARN_COLOR
+    highlights = zone_colors.items()
+
+    doors_alert = "open" in alerts or "unlocked" in alerts
+    car_x = 22 if doors_alert else 14
+    car_y = GROUND_Y - 9
+    lights = data["lights"]
+    car_plain = _car(0, lights)
+    car_marked = _car(0, lights, highlights)
+    hazards = _hazards(UNLOCK_COLOR)
+    pump_on = _pump(FUEL_LOW_COLOR)
+    pump_off = _pump("#5A1A10")
+
+    banner = []
+    scene = []
+    half = BLINK_FRAMES // 2
+    for f in range(BLINK_FRAMES):
+        on = f < half
+        banner.append(
+            render.Box(
+                width = 64,
+                height = 9,
+                color = WARN_COLOR if on else "#3A0808",
+                child = render.Text(
+                    content = title,
+                    font = "tb-8",
+                    color = "#FFFFFF" if on else WARN_COLOR,
+                ),
+            ),
+        )
+
+        layers = []
+        if "fuel" in alerts:
+            layers.append(_at(pump_on if on else pump_off, car_x + 22, GROUND_Y - 9))
+        layers.append(_at(car_marked if on else car_plain, car_x, car_y))
+        if doors_alert and on:
+            layers.append(_at(hazards, car_x, car_y))
+        scene.append(render.Stack(children = layers))
+
+    static = [render.Box(color = BG_COLOR)]
+    static.extend(_stars())
+    static.extend(_light_effects(lights, car_x, car_y))
+    static.extend(_road(0))
+
+    return render.Root(
+        delay = ALERT_DELAY,
+        show_full_animation = True,
+        child = render.Stack(
+            children = static + [
+                # Animations are siblings of the Marquee, never its ancestors.
+                render.Animation(children = scene),
+                render.Animation(children = banner),
+                _at(
+                    render.Marquee(
+                        width = 64,
+                        offset_start = 16,
+                        child = render.Text(
+                            content = "  ·  ".join(details),
+                            font = "tb-8",
+                            color = TEXT_COLOR,
+                        ),
+                    ),
+                    0,
+                    9,
+                ),
             ],
         ),
     )
@@ -406,16 +812,21 @@ def _error_screen(title, msg):
 #  Main
 # ══════════════════════════════════════════════════════════════════════════════
 
+def render_dashboard(data, config):
+    """Alert screen when something needs attention, otherwise the road scene."""
+    if config.bool("alerts", True):
+        low_fuel = int(config.str("low_fuel", "15"))
+        alerts = find_alerts(data, low_fuel)
+        if alerts:
+            return render_alert(data, alerts)
+    return render_scene(data, config.str("label", ""))
+
 def main(config):
     refresh_token = config.str("refresh_token", "")
     vin = config.str("vin", "")
-    label = config.str("label", "")
 
     if not refresh_token or not vin:
         return _error_screen("Toyota", "Set token & VIN")
-
-    # Header label: user-supplied name or first 8 chars of VIN
-    display_label = label if label else vin[:8]
 
     # ── Auth ─────────────────────────────────────────────────────────────────
     access_token = get_access_token(refresh_token)
@@ -436,145 +847,19 @@ def main(config):
     tel_payload = get_telemetry(access_token, guid, vin)
 
     (fuel_pct, range_km, odo_km) = parse_telemetry(tel_payload) if tel_payload else (None, None, None)
-    (all_locked, open_parts) = parse_lock_status(vs_payload)
+    (unlocked, opened) = parse_doors(vs_payload)
+    lights = parse_lights(vs_payload)
 
-    # ── Build data values ─────────────────────────────────────────────────────
-
-    fuel_pct_safe = fuel_pct if fuel_pct != None else 0
-    fuel_label = "%d%%" % int(fuel_pct_safe) if fuel_pct != None else "?%"
-
-    range_str = "%d km" % int(range_km) if range_km != None else "-- km"
-    odo_str = "%d km" % int(odo_km) if odo_km != None else "-- km"
-
-    # Lock status
-    if all_locked:
-        lock_widget = render.Text(content = "Zamčeno", font = "tb-8", color = LOCK_OK_COLOR)
-    else:
-        lock_widget = render.Marquee(
-            width = 50,
-            child = render.Text(
-                content = "Otevřeno: " + "  ".join(open_parts),
-                font = "tb-8",
-                color = LOCK_WARN_COLOR,
-            ),
-        )
-
-    # ── Zone A — Header (8px) ─────────────────────────────────────────────────
-    # Layout: [6px accent circle anim] [1px] [57px label marquee]
-    # Total:  6 + 1 + 57 = 64 ✓
-    #
-    # Left circle = lock indicator:
-    #   locked   → slow cyan breathing (_make_accent_breath)
-    #   unlocked → hard red flash     (_make_accent_flash)
-    #
-    # accent_animation is a SIBLING of the Marquee inside the Row — required
-    # pattern to prevent Animation from resetting Marquee scroll position.
-    if all_locked:
-        accent = _make_accent_breath((0, 200, 255), (0, 30, 50))
-    else:
-        accent = _make_accent_flash(LOCK_WARN_COLOR)
-
-    zone_a = render.Box(
-        height = 8,
-        child = render.Row(
-            cross_align = "center",
-            children = [
-                accent,
-                render.Box(width = 1, height = 8),
-                render.Marquee(
-                    width = 57,
-                    child = render.Text(
-                        content = display_label,
-                        font = "tb-8",
-                        color = ACCENT_COLOR,
-                    ),
-                ),
-            ],
-        ),
-    )
-
-    # ── Zone B1 — Cyan divider (1px) ──────────────────────────────────────────
-    zone_b1 = render.Box(height = 1, color = ACCENT_COLOR)
-
-    # ── Zone B2 — Fuel segments (10px) ────────────────────────────────────────
-    # Layout: [1px] [20px label box] [1px] [39px segments] [3px pad]
-    # Total:  1 + 20 + 1 + 39 + 3 = 64 ✓
-    zone_b2 = render.Box(
-        height = 10,
-        child = render.Column(
-            children = [
-                render.Box(height = 1),
-                render.Row(
-                    cross_align = "center",
-                    children = [
-                        render.Box(width = 1, height = 8),
-                        render.Box(
-                            width = 20,
-                            height = 8,
-                            child = render.Text(
-                                content = fuel_label,
-                                font = "tb-8",
-                                color = LABEL_COLOR,
-                            ),
-                        ),
-                        render.Box(width = 1, height = 8),
-                        _fuel_segments(fuel_pct_safe),
-                        render.Box(width = 3, height = 8),
-                    ],
-                ),
-                render.Box(height = 1),
-            ],
-        ),
-    )
-
-    # ── Zone B3 — Dark separator (1px) ────────────────────────────────────────
-    zone_b3 = render.Box(height = 1, color = DIM_SEP_COLOR)
-
-    # ── Zone D — Scrolling data (12px window) ────────────────────────────────
-    # Inner content: 3 rows × 8px + 2 spacers × 2px = 28px → scrolls in 12px.
-    zone_d = render.Marquee(
-        height = 12,
-        scroll_direction = "vertical",
-        align = "center",
-        child = render.Column(
-            cross_align = "start",
-            children = [
-                _hud_row("Dojezd", range_str),
-                render.Box(height = 2),
-                _hud_row("Odometr", odo_str),
-                render.Box(height = 2),
-                render.Box(
-                    height = 8,
-                    child = render.Row(
-                        cross_align = "center",
-                        children = [
-                            render.Box(width = 2, height = 8),
-                            render.Text(content = "Zámek", font = "tom-thumb", color = LABEL_COLOR),
-                            render.Box(width = 3, height = 8),
-                            lock_widget,
-                        ],
-                    ),
-                ),
-            ],
-        ),
-    )
-
-    return render.Root(
-        delay = 80,
-        child = render.Stack(
-            children = [
-                render.Box(color = BG_COLOR),
-                render.Column(
-                    children = [
-                        zone_a,  # 8px
-                        zone_b1,  # 1px
-                        zone_b2,  # 10px
-                        zone_b3,  # 1px
-                        zone_d,  # 12px
-                    ],
-                ),
-            ],
-        ),
+    return render_dashboard(
+        {
+            "fuel_pct": fuel_pct,
+            "range_km": range_km,
+            "odo_km": odo_km,
+            "unlocked": unlocked,
+            "opened": opened,
+            "lights": lights,
+        },
+        config,
     )
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -601,9 +886,30 @@ def get_schema():
             schema.Text(
                 id = "label",
                 name = "Display Label",
-                desc = "Name shown in the header (e.g. 'Yaris Cross'). Defaults to first 8 chars of VIN.",
+                desc = "Name shown in the scene, alternating with the odometer (e.g. 'Yaris Cross'). Optional.",
                 icon = "tag",
                 default = "",
+            ),
+            schema.Toggle(
+                id = "alerts",
+                name = "Alert screen",
+                desc = "Replace the road scene with a warning when a door is unlocked or open, or fuel is low.",
+                icon = "triangleExclamation",
+                default = True,
+            ),
+            schema.Dropdown(
+                id = "low_fuel",
+                name = "Low fuel alert",
+                desc = "Warn when the fuel level is at or below this value.",
+                icon = "gasPump",
+                default = "15",
+                options = [
+                    schema.Option(display = "Off", value = "0"),
+                    schema.Option(display = "10 %", value = "10"),
+                    schema.Option(display = "15 %", value = "15"),
+                    schema.Option(display = "20 %", value = "20"),
+                    schema.Option(display = "25 %", value = "25"),
+                ],
             ),
         ],
     )
