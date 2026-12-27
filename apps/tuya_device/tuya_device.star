@@ -1,153 +1,191 @@
 """
 Applet: TuyaDevice
 Summary: Display Tuya device temperature
-Description: Shows temperature readings from Tuya-compatible smart devices. Requires Tuya Access ID and Secret.
+Description: Shows temperature and humidity of a Tuya / Smart Life device, read from the Smart Life Web console with your browser session cookie.
 Author: ponbee
 """
 
 load("cache.star", "cache")
 load("encoding/json.star", "json")
 load("hash.star", "hash")
-load("hmac.star", "hmac")
 load("http.star", "http")
 load("render.star", "render")
 load("schema.star", "schema")
-load("time.star", "time")
 
-EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-TOKEN_TTL = 6000
+DEFAULT_HOST = "sg.device.tuya.ai"
+DEVICE_APP_ID = "2031674148454924334"  # "Device management" micro app of Smart Life Web
 DEVICE_TTL = 300
+INFO_TTL = 3600
+HOME_TTL = 86400
+
+# Smart Life Web uses double-submit CSRF protection (csurf): the token is
+# derived from the "_csrf" cookie, so we pick our own cookie value and compute
+# the matching token instead of scraping it from a 500 KB page.
+CSRF_SECRET = "tronbytTuyaDevice0000000"
+CSRF_SALT = "tronbyt0"
+B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+LOGIN_EXPIRED = "expired"
 
 # Known Tuya DP codes that carry temperature values
 TEMP_CODES = ["temp_current", "va_temperature", "temp", "temperature", "cur_temperature"]
 HUMIDITY_CODES = ["va_humidity", "humidity", "cur_humidity", "humid", "humidity_value"]
 
-SIG_HEADERS_VALUE = "client_id:t:nonce"
+def hex_to_b64url(hx):
+    # hex digest -> unpadded base64url
+    out = ""
+    n = 0
+    nbits = 0
+    for i in range(len(hx)):
+        n = n * 16 + int(hx[i], 16)
+        nbits += 4
+        if nbits >= 6:
+            nbits -= 6
+            out += B64URL[(n >> nbits) & 63]
+            n = n & ((1 << nbits) - 1)
+    if nbits > 0:
+        out += B64URL[(n << (6 - nbits)) & 63]
+    return out
 
-def generate_signature(method, url_path, query, timestamp, client_id, access_token, secret, nonce):
-    # Headers in string_to_sign must be only those listed in Signature-Headers
-    headers_part = (
-        "client_id:" + client_id + "\n" +
-        "t:" + timestamp + "\n" +
-        "nonce:" + nonce + "\n"
-    )
+def csrf_token():
+    return CSRF_SALT + "-" + hex_to_b64url(hash.sha1(CSRF_SALT + "-" + CSRF_SECRET))
 
-    url_with_query = url_path + "?" + query if query else url_path
-    string_to_sign = method + "\n" + EMPTY_SHA256 + "\n" + headers_part + "\n" + url_with_query
+def parse_session(raw):
+    # Accepts the bare connect.sid value, "connect.sid=...", or a whole
+    # "Cookie: a=b; connect.sid=...; ..." line copied from the browser.
+    raw = raw.strip()
+    marker = "connect.sid="
+    idx = raw.find(marker)
+    if idx >= 0:
+        raw = raw[idx + len(marker):]
+        end = raw.find(";")
+        if end >= 0:
+            raw = raw[:end]
+    return raw.strip()
 
-    if access_token:
-        message = client_id + access_token + timestamp + nonce + string_to_sign
-    else:
-        message = client_id + timestamp + nonce + string_to_sign
+def clean_host(raw):
+    host = raw.strip().removeprefix("https://").removeprefix("http://")
+    slash = host.find("/")
+    if slash >= 0:
+        host = host[:slash]
+    return host or DEFAULT_HOST
 
-    return hmac.sha256(secret, message).upper()
-
-def make_signed_request(method, url_path, client_id, secret, query = "", access_token = "", endpoint = "https://openapi.tuyaus.com"):
-    now = time.now()
-    timestamp = str(now.unix * 1000)
-    nonce = str(now.unix) + str(now.nanosecond)
-
-    sign = generate_signature(method, url_path, query, timestamp, client_id, access_token, secret, nonce)
-
+def web_headers(host, sid, home_id = ""):
+    base = "https://" + host
     headers = {
-        "client_id": client_id,
-        "t": timestamp,
-        "sign": sign,
-        "sign_method": "HMAC-SHA256",
-        "Signature-Headers": SIG_HEADERS_VALUE,
-        "nonce": nonce,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Cookie": "connect.sid=" + sid + "; _csrf=" + CSRF_SECRET,
+        "x-csrf-token": csrf_token(),
+        "micro-app-id": DEVICE_APP_ID,
+        "Origin": base,
+        "Referer": base + "/",
     }
-    if access_token:
-        headers["access_token"] = access_token
+    if home_id:
+        headers["project-id"] = home_id
+    return headers
 
-    url = endpoint + url_path
-    if query:
-        url = url + "?" + query
-
-    return http.get(url, headers = headers)
-
-def get_token(client_id, secret, endpoint):
-    cache_key = "tuya_token_" + hash.sha256(client_id + secret + endpoint)
-    cached = cache.get(cache_key)
-    if cached:
-        return cached
-
-    resp = make_signed_request("GET", "/v1.0/token", client_id, secret, query = "grant_type=1", endpoint = endpoint)
+def web_result(resp):
+    # Returns (result, error). A dead session answers 401 with code 1010.
+    if resp.status_code == 401:
+        return None, LOGIN_EXPIRED
     if resp.status_code != 200:
-        return None
-
+        return None, "HTTP %d" % resp.status_code
     data = resp.json()
     if not data.get("success", False):
-        return None
+        if data.get("code", 0) == 1010:
+            return None, LOGIN_EXPIRED
+        return None, "API error"
+    return data.get("result", None), None
 
-    result = data.get("result", {})
-    token = result.get("access_token", None)
-    if token:
-        cache.set(cache_key, token, ttl_seconds = TOKEN_TTL)
-    return token
+def get_homes(host, sid):
+    cache_key = "tuya_web_homes_" + hash.sha256(host + sid)
+    cached = cache.get(cache_key)
+    if cached:
+        return json.decode(cached), None
 
-def get_device_info(device_id, access_token, client_id, secret, endpoint):
-    url_path = "/v2.0/cloud/thing/" + device_id
-    cache_key = "tuya_info_" + hash.sha256(client_id + device_id)
+    resp = http.get(
+        "https://" + host + "/open-api/v2.0/m/sdf/smart-home/projects/sample?search_type=all",
+        headers = web_headers(host, sid),
+    )
+    result, err = web_result(resp)
+    if err:
+        return None, err
+
+    homes = [str(h.get("home_id", "")) for h in (result or {}).get("homes", []) if h.get("home_id", "")]
+    if homes:
+        cache.set(cache_key, json.encode(homes), ttl_seconds = HOME_TTL)
+    return homes, None
+
+def get_device_properties(host, sid, device_id, homes):
+    # Returns ({"home": id, "properties": [...]}, error). The device lives in
+    # one of the account's homes; the first home that knows it wins.
+    cache_key = "tuya_web_props_" + hash.sha256(host + sid + device_id)
+    cached = cache.get(cache_key)
+    if cached:
+        return json.decode(cached), None
+
+    err = "Device not found"
+    for home_id in homes:
+        resp = http.post(
+            "https://" + host + "/open-api/v2.0/m/sdf/ss/devices/properties",
+            headers = web_headers(host, sid, home_id),
+            json_body = {"device_ids": [device_id]},
+        )
+        result, call_err = web_result(resp)
+        if call_err == LOGIN_EXPIRED:
+            return None, call_err
+        if call_err:
+            err = call_err
+            continue
+        props = (result or {}).get(device_id, None)
+        if props:
+            data = {"home": home_id, "properties": props}
+            cache.set(cache_key, json.encode(data), ttl_seconds = DEVICE_TTL)
+            return data, None
+    return None, err
+
+def get_device_info(host, sid, device_id, home_id):
+    # Name and online state; optional, the display falls back without it.
+    cache_key = "tuya_web_info_" + hash.sha256(host + sid + device_id)
     cached = cache.get(cache_key)
     if cached:
         return json.decode(cached)
 
-    resp = make_signed_request("GET", url_path, client_id, secret, access_token = access_token, endpoint = endpoint)
-    if resp.status_code != 200:
-        return None
+    resp = http.get(
+        "https://" + host + "/open-api/v1.0/m/sdf/device/index/" + device_id + "?project_id=" + home_id,
+        headers = web_headers(host, sid, home_id),
+    )
+    result, err = web_result(resp)
+    if err or not result:
+        return {}
 
-    data = resp.json()
-    if not data.get("success", False):
-        return None
+    cache.set(cache_key, json.encode(result), ttl_seconds = INFO_TTL)
+    return result
 
-    cache.set(cache_key, json.encode(data), ttl_seconds = DEVICE_TTL)
-    return data
-
-def get_device_properties(device_id, access_token, client_id, secret, endpoint):
-    url_path = "/v2.0/cloud/thing/" + device_id + "/shadow/properties"
-    cache_key = "tuya_props_" + hash.sha256(client_id + device_id)
-    cached = cache.get(cache_key)
-    if cached:
-        return json.decode(cached)
-
-    resp = make_signed_request("GET", url_path, client_id, secret, access_token = access_token, endpoint = endpoint)
-
-    #print(resp.status_code)
-    #print(resp.json())
-    if resp.status_code != 200:
-        return None
-
-    data = resp.json()
-    if not data.get("success", False):
-        return None
-
-    cache.set(cache_key, json.encode(data), ttl_seconds = DEVICE_TTL)
-    return data
-
-def get_temp_celsius(device_data):
-    result = device_data.get("result", {})
-    for prop in result.get("properties", []):
-        if prop.get("code", "") in TEMP_CODES:
-            val = prop.get("value", None)
+def find_value(properties, codes):
+    for prop in properties:
+        if prop.get("code", "") in codes:
+            val = prop.get("value_object", None)
             if val == None:
-                return None
-            temp = float(val) / 10.0
-            return temp
+                val = prop.get("value", None)
+            return val
     return None
 
-def get_humidity(device_data):
-    result = device_data.get("result", {})
-    for prop in result.get("properties", []):
-        if prop.get("code", "") in HUMIDITY_CODES:
-            val = prop.get("value", None)
-            if val == None:
-                return None
-            h = float(val)
-            if h > 100:
-                h = h / 10.0
-            return h
-    return None
+def get_temp_celsius(properties):
+    val = find_value(properties, TEMP_CODES)
+    if val == None:
+        return None
+    return float(val) / 10.0
+
+def get_humidity(properties):
+    val = find_value(properties, HUMIDITY_CODES)
+    if val == None:
+        return None
+    h = float(val)
+    if h > 100:
+        h = h / 10.0
+    return h
 
 def format_temperature(celsius, unit):
     if celsius == None:
@@ -214,69 +252,77 @@ def error_screen(line1, line2):
         ),
     )
 
+def setup_screen(message):
+    return render.Root(
+        child = render.Stack(
+            children = [
+                render.Box(color = "#0D1B2A"),
+                render.Column(
+                    children = [
+                        render.Box(
+                            height = 12,
+                            child = render.Row(
+                                cross_align = "center",
+                                children = [
+                                    render.Box(width = 3, height = 12, color = "#FF6B35"),
+                                    render.Box(width = 2, height = 12),
+                                    render.Text(content = "Tuya Device", font = "tb-8", color = "#FFFFFF"),
+                                ],
+                            ),
+                        ),
+                        render.Box(height = 1, color = "#FF6B35"),
+                        render.Box(
+                            height = 19,
+                            child = render.Row(
+                                expanded = True,
+                                main_align = "center",
+                                cross_align = "center",
+                                children = [
+                                    render.WrappedText(content = message, font = "tb-8", color = "#888888", width = 58),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    )
+
+def failure_screen(err):
+    if err == LOGIN_EXPIRED:
+        return error_screen("Re-login", "Paste a new cookie")
+    return error_screen("Tuya Error", err)
+
 def main(config):
-    client_id = config.str("access_id", "")
-    secret = config.str("access_secret", "")
-    device_id = config.str("device_id", "")
-    endpoint = config.str("endpoint", "https://openapi.tuyaus.com")
+    sid = parse_session(config.str("session", ""))
+    device_id = config.str("device_id", "").strip()
+    host = clean_host(config.str("host", DEFAULT_HOST))
     unit = config.str("temperature_unit", "Celsius")
 
-    if not client_id or not secret or not device_id:
-        return render.Root(
-            child = render.Stack(
-                children = [
-                    render.Box(color = "#0D1B2A"),
-                    render.Column(
-                        children = [
-                            render.Box(
-                                height = 12,
-                                child = render.Row(
-                                    cross_align = "center",
-                                    children = [
-                                        render.Box(width = 3, height = 12, color = "#FF6B35"),
-                                        render.Box(width = 2, height = 12),
-                                        render.Text(content = "Tuya Device", font = "tb-8", color = "#FFFFFF"),
-                                    ],
-                                ),
-                            ),
-                            render.Box(height = 1, color = "#FF6B35"),
-                            render.Box(
-                                height = 19,
-                                child = render.Row(
-                                    expanded = True,
-                                    main_align = "center",
-                                    cross_align = "center",
-                                    children = [
-                                        render.WrappedText(content = "Set ID, Secret & Device ID", font = "tb-8", color = "#888888", width = 58),
-                                    ],
-                                ),
-                            ),
-                        ],
-                    ),
-                ],
-            ),
-        )
+    if not sid or not device_id:
+        return setup_screen("Set cookie & Device ID")
 
-    token = get_token(client_id, secret, endpoint)
-    if not token:
-        return error_screen("Tuya Error", "Auth failed")
+    homes, err = get_homes(host, sid)
+    if err:
+        return failure_screen(err)
+    if not homes:
+        return error_screen("Tuya Error", "No home found")
 
-    device_info = get_device_info(device_id, token, client_id, secret, endpoint)
-    if not device_info:
-        return error_screen("Tuya Error", "Device not found")
+    device_data, err = get_device_properties(host, sid, device_id, homes)
+    if err:
+        return failure_screen(err)
 
-    info_result = device_info.get("result", {})
-    device_label = info_result.get("custom_name", "") or info_result.get("name", "") or "Tuya Device"
-    is_online = info_result.get("is_online", False)
+    info = get_device_info(host, sid, device_id, device_data["home"])
+    device_label = info.get("device_name", "").strip() or "Tuya Device"
 
-    device_data = get_device_properties(device_id, token, client_id, secret, endpoint)
-    if not device_data:
-        return error_screen("Tuya Error", "Device not found")
+    # device_status 1 = online; anything else is shown as offline
+    is_online = int(info.get("device_status", 1)) == 1
 
-    celsius = get_temp_celsius(device_data)
+    properties = device_data["properties"]
+    celsius = get_temp_celsius(properties)
     temperature = format_temperature(celsius, unit)
     t_color = temp_color(celsius)
-    humidity = get_humidity(device_data)
+    humidity = get_humidity(properties)
     humidity_str = "%d%%" % int(humidity) if humidity != None else None
 
     if is_online:
@@ -359,17 +405,10 @@ def get_schema():
         version = "1",
         fields = [
             schema.Text(
-                id = "access_id",
-                name = "Tuya Access ID",
-                desc = "Your Tuya Cloud Access ID (Client ID)",
-                icon = "key",
-                secret = True,
-            ),
-            schema.Text(
-                id = "access_secret",
-                name = "Tuya Access Secret",
-                desc = "Your Tuya Cloud Access Secret",
-                icon = "lock",
+                id = "session",
+                name = "Session cookie",
+                desc = "Value of the connect.sid cookie from Smart Life Web (or the whole Cookie header)",
+                icon = "cookie",
                 secret = True,
             ),
             schema.Text(
@@ -378,21 +417,12 @@ def get_schema():
                 desc = "The Tuya device ID to monitor",
                 icon = "microchip",
             ),
-            schema.Dropdown(
-                id = "endpoint",
-                name = "Region",
-                desc = "Tuya Cloud API region",
+            schema.Text(
+                id = "host",
+                name = "Web console host",
+                desc = "Smart Life Web host you log in to",
                 icon = "globe",
-                default = "https://openapi.tuyaus.com",
-                options = [
-                    schema.Option(display = "China", value = "https://openapi.tuyacn.com"),
-                    schema.Option(display = "US West", value = "https://openapi.tuyaus.com"),
-                    schema.Option(display = "US East", value = "https://openapi-ueaz.tuyaus.com"),
-                    schema.Option(display = "EU Central", value = "https://openapi.tuyaeu.com"),
-                    schema.Option(display = "EU West", value = "https://openapi-weaz.tuyaeu.com"),
-                    schema.Option(display = "India", value = "https://openapi.tuyain.com"),
-                    schema.Option(display = "Singapore", value = "https://openapi-sg.iotbing.com"),
-                ],
+                default = DEFAULT_HOST,
             ),
             schema.Dropdown(
                 id = "temperature_unit",

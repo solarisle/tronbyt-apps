@@ -2,13 +2,13 @@
 id: tuya-device
 name: Tuya Device
 summary: Display Tuya device temperature
-desc: Shows temperature readings from Tuya-compatible smart devices. Requires Tuya Access ID and Secret.
+desc: Shows temperature and humidity of a Tuya / Smart Life device, read from the Smart Life Web console with your browser session cookie.
 author: Solarisle
 fileName: tuya_device.star
 packageName: tuya_device
 recommendedInterval: 300
 supports2x: false
-category: home
+category: smart-home
 tags:
   - home-automation
   - temperature
