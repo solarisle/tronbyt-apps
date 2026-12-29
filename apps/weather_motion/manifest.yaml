@@ -1,0 +1,15 @@
+---
+id: weather-motion
+name: Weather Motion
+summary: Animated weather forecast
+desc: Current weather followed by the forecast for the next three days, with animated weather icons and sliding transitions. Uses OpenWeather (One Call 3.0 or API 2.5 key) or Open-Meteo when no key is set.
+author: Tronbyt
+fileName: weather_motion.star
+packageName: weather_motion
+recommendedInterval: 10
+supports2x: true
+category: weather
+tags:
+  - weather
+  - forecast
+  - animation
