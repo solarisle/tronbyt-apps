@@ -1,0 +1,14 @@
+---
+id: weather-pet
+name: Weather Pet
+summary: Pet that lives your weather
+desc: A virtual pet that reacts to the real weather outside. Rain, snow, fog and wind fall over its garden, it hides indoors from storms and the night, and a thought bubble warns of changes in the next three hours. Uses Open-Meteo, no key needed.
+author: solarisle
+fileName: weather_pet.star
+packageName: weather_pet
+recommendedInterval: 10
+category: entertainment
+tags:
+  - weather
+  - gaming
+  - animation
