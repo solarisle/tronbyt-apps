@@ -1,0 +1,16 @@
+---
+id: cdinfo
+name: CD Info
+summary: Czech station train board
+desc: Live departures or arrivals of one Czech railway station from České dráhy (cd.cz) with delays, platforms, train type colours and a leave-now hint. To pick a station, find it on cd.cz/stanice and copy the number at the end of its page address.
+author: Tronbyt
+fileName: cdinfo.star
+packageName: cdinfo
+recommendedInterval: 2
+supports2x: true
+category: transit
+tags:
+  - train
+  - czech
+  - departures
+  - transit
