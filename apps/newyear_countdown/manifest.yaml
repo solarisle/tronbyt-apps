@@ -1,0 +1,15 @@
+---
+id: newyear-countdown
+name: New Year Countdown
+summary: Countdown to the New Year
+desc: Counts down to the next New Year in one or two countries. Shows days, then hours, a burning fuse for the last ten minutes, giant seconds for the last minute and fireworks for ten minutes after midnight. With two countries the screen is split and each half follows its own local time.
+author: Tronbyt
+fileName: newyear_countdown.star
+packageName: newyear_countdown
+recommendedInterval: 1
+category: clocks
+tags:
+  - newyear
+  - countdown
+  - holiday
+  - timezone
